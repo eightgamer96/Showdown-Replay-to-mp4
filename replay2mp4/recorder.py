@@ -491,6 +491,31 @@ def build_soundtrack(events: list, t0: float, duration: float, files: dict,
     return True
 
 
+def _finalize(tmp: str, output: str) -> str:
+    """Moves the finished temp file to its final name.
+
+    The final file can be locked (open in a video player, or being synced by
+    OneDrive). Retry for a few seconds, then save under a free name instead of
+    failing. Returns the path actually written."""
+    for _ in range(12):
+        try:
+            os.replace(tmp, output)
+            return output
+        except PermissionError:
+            time.sleep(0.5)
+    root, ext = os.path.splitext(output)
+    for i in range(2, 100):
+        alt = f"{root}_{i}{ext}"
+        if os.path.exists(alt):
+            continue
+        try:
+            os.replace(tmp, alt)
+            return alt
+        except PermissionError:
+            continue
+    raise RecorderError("err_locked", path=output)
+
+
 class _Encoder:
     """Feeds JPEG frames to ffmpeg from a background thread."""
 
@@ -570,7 +595,7 @@ def record(opt: Options, progress: Progress = lambda k, p: None,
     output = os.path.abspath(opt.output)
     os.makedirs(os.path.dirname(output) or ".", exist_ok=True)
     audio_mode = opt.audio if opt.audio in AUDIO_MODES else "all"
-    video_out = output if audio_mode == "none" else output + ".video.mp4"
+    video_out = output + ".video.mp4"  # renamed to the final name at the end
     sound_events: list = []
     sound_files: dict = {}
     sound_t0 = 0.0
@@ -768,33 +793,32 @@ def record(opt: Options, progress: Progress = lambda k, p: None,
     if code != 0 or encoder.count == 0:
         raise RecorderError("err_ffmpeg", details=encoder.err.decode("utf-8", "replace")[-1500:])
 
-    if video_out != output:
-        wav = output + ".audio.wav"
-        progress("st_audio", {})
-        try:
+    wav = output + ".audio.wav"
+    muxed = output + ".mux.mp4"
+    try:
+        final_tmp = video_out
+        if audio_mode != "none":
+            progress("st_audio", {})
             duration = encoder.count / fps
-            has_audio = build_soundtrack(sound_events, sound_t0, duration, sound_files,
-                                         audio_mode, wav)
-            if has_audio:
+            if build_soundtrack(sound_events, sound_t0, duration, sound_files, audio_mode, wav):
                 creation = 0x08000000 if sys.platform == "win32" else 0
                 r = subprocess.run([
                     ffmpeg_path(), "-y", "-v", "error", "-i", video_out, "-i", wav,
                     "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy",
                     "-c:a", "aac", "-b:a", "192k", "-ac", "2", "-movflags", "+faststart",
-                    output], capture_output=True, creationflags=creation)
+                    "-f", "mp4", muxed], capture_output=True, creationflags=creation)
                 if r.returncode != 0:
                     raise RecorderError("err_ffmpeg",
                                         details=r.stderr.decode("utf-8", "replace")[-1500:])
-                os.remove(video_out)
-            else:
-                os.replace(video_out, output)
-        finally:
-            for f in (wav, video_out):
-                if f != output and os.path.exists(f):
-                    try:
-                        os.remove(f)
-                    except OSError:
-                        pass
+                final_tmp = muxed
+        output = _finalize(final_tmp, output)
+    finally:
+        for f in (wav, video_out, muxed):
+            if os.path.exists(f):
+                try:
+                    os.remove(f)
+                except OSError:
+                    pass
 
     progress("st_done", {"path": output})
     return output

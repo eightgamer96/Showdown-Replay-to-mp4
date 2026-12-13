@@ -59,6 +59,8 @@ STRINGS = {
         "err_no_ffmpeg": "No se encuentra ffmpeg.",
         "err_ffmpeg": "Ha fallado la codificación del vídeo.\n\n{details}",
         "err_cancelled": "Grabación cancelada.",
+        "err_locked": "No se puede guardar el vídeo porque el archivo está en uso:\n{path}\n\n"
+                      "Cierra el reproductor si lo tienes abierto, o elige otra carpeta.",
         "err_unexpected": "Error inesperado:\n{details}",
     },
     "en": {
@@ -114,6 +116,8 @@ STRINGS = {
         "err_no_ffmpeg": "ffmpeg not found.",
         "err_ffmpeg": "Video encoding failed.\n\n{details}",
         "err_cancelled": "Recording cancelled.",
+        "err_locked": "Can't save the video because the file is in use:\n{path}\n\n"
+                      "Close it if it's open in a video player, or choose another folder.",
         "err_unexpected": "Unexpected error:\n{details}",
     },
 }
