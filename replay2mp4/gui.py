@@ -124,6 +124,10 @@ class App:
         if self.layout_key not in ("horizontal", "vertical", "both"):
             self.layout_key = "horizontal"
         self.v_layout = tk.StringVar(value=t("layouts")[self.layout_key])
+        audio_key = self.cfg.get("audio", "all")
+        if audio_key not in recorder.AUDIO_MODES:
+            audio_key = "all"
+        self.v_audio = tk.StringVar(value=t("audios")[audio_key])
         self.v_folder = tk.StringVar(value=self.cfg.get("folder") or default_folder())
         self.v_status = tk.StringVar(value=t("ready"))
 
@@ -153,12 +157,22 @@ class App:
                                                                        padx=(8, 0))
         self.e_source.focus_set()
 
-        # format
-        ttk.Label(f, text=t("layout"), style="Field.TLabel").grid(row=4, column=0, sticky="w")
-        self.c_layout = ttk.Combobox(f, textvariable=self.v_layout, state="readonly", width=34,
+        # format + sound
+        top = ttk.Frame(f)
+        top.grid(row=4, column=0, rowspan=2, sticky="we", pady=(0, 14))
+        lay = ttk.Frame(top)
+        lay.grid(row=0, column=0, sticky="w")
+        ttk.Label(lay, text=t("layout"), style="Field.TLabel").grid(row=0, column=0, sticky="w")
+        self.c_layout = ttk.Combobox(lay, textvariable=self.v_layout, state="readonly", width=30,
                                      values=[t("layouts")[k] for k in ("horizontal", "vertical", "both")])
-        self.c_layout.grid(row=5, column=0, sticky="w", pady=(4, 14))
+        self.c_layout.grid(row=1, column=0, sticky="w", pady=(4, 0))
         self.c_layout.bind("<<ComboboxSelected>>", lambda _e: self._layout_changed())
+        snd = ttk.Frame(top)
+        snd.grid(row=0, column=1, sticky="w", padx=(16, 0))
+        ttk.Label(snd, text=t("audio"), style="Field.TLabel").grid(row=0, column=0, sticky="w")
+        ttk.Combobox(snd, textvariable=self.v_audio, state="readonly", width=17,
+                     values=[t("audios")[k] for k in recorder.AUDIO_MODES]).grid(
+            row=1, column=0, sticky="w", pady=(4, 0))
 
         # options
         opts = ttk.Frame(f)
@@ -257,6 +271,10 @@ class App:
         else:
             self.l_logv.grid()
 
+    def _audio_key(self) -> str:
+        names = t("audios")
+        return next((k for k, v in names.items() if v == self.v_audio.get()), "all")
+
     def _speed_key(self) -> str:
         names = t("speeds")
         return next((k for k, v in names.items() if v == self.v_speed.get()), "fast")
@@ -285,10 +303,11 @@ class App:
             jobs.append(recorder.Options(source=source, output=output, speed=self._speed_key(),
                                          quality=self.v_quality.get(), fps=int(self.v_fps.get()),
                                          p2=self.v_p2.get(), with_log=self.v_log.get(),
-                                         layout=lay))
+                                         layout=lay, audio=self._audio_key()))
         opt = jobs[0]
         self.cfg.update(speed=opt.speed, quality=opt.quality, fps=opt.fps,
-                        with_log=self.v_log.get(), folder=folder, layout=self.layout_key)
+                        with_log=self.v_log.get(), folder=folder, layout=self.layout_key,
+                        audio=self._audio_key())
         save_settings(self.cfg)
 
         self.cancel_flag = False

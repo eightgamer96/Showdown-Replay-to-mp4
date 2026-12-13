@@ -20,6 +20,8 @@ def cli(argv):
     p.add_argument("--log", action="store_true", help="include the battle text log")
     p.add_argument("--layout", choices=recorder.LAYOUTS + ["both"], default="horizontal",
                    help="horizontal (YouTube), vertical 9:16 (TikTok/Reels/Shorts) or both")
+    p.add_argument("--audio", choices=recorder.AUDIO_MODES, default="all",
+                   help="all (music + effects), effects (no music) or none")
     a = p.parse_args(argv)
     layouts = recorder.LAYOUTS if a.layout == "both" else [a.layout]
     jobs = []
@@ -30,7 +32,7 @@ def cli(argv):
             out = root + "_vertical" + (ext or ".mp4")
         jobs.append(recorder.Options(source=a.source, output=out, speed=a.speed,
                                      quality=a.quality, fps=a.fps, p2=a.p2,
-                                     with_log=a.log, layout=lay))
+                                     with_log=a.log, layout=lay, audio=a.audio))
 
     def show(key, params):
         if key == "st_recording" and params.get("turns"):

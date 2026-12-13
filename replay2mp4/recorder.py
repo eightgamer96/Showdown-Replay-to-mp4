@@ -39,6 +39,8 @@ from typing import Callable, Optional
 SPEEDS = ["hyperfast", "fast", "normal", "slow", "reallyslow"]
 QUALITIES = {"720p": 720, "1080p": 1080}  # short side of the video, in pixels
 LAYOUTS = ["horizontal", "vertical"]
+AUDIO_MODES = ["all", "effects", "none"]  # music + effects, effects only, silent
+SAMPLE_RATE = 48000
 
 BATTLE_W, BATTLE_H = 640, 360
 LOG_W = 300
@@ -73,6 +75,7 @@ class Options:
     p2: bool = False
     with_log: bool = False
     layout: str = "horizontal"
+    audio: str = "all"
     max_minutes: float = 40
 
 
@@ -332,6 +335,162 @@ PAGE_SCRIPT = r"""
 """
 
 
+# Showdown sends every sound effect (Pokémon cries, moves...) through
+# BattleSound.playSound, and music through BattleBGM objects with loop points.
+# Instead of playing them, write down what plays and when (virtual clock);
+# the soundtrack is rebuilt from that list after recording.
+SOUND_JS = r"""(mode) => {
+  const R = window.__r2m;
+  R.sounds = []; R.bgmSeq = 0;
+  const BS = (typeof BattleSound !== 'undefined') ? BattleSound : window.BattleSound;
+  if (!BS) return false;
+  const client = (window.Config && Config.routes && Config.routes.client) || 'play.pokemonshowdown.com';
+  const proto = location.protocol === 'http:' ? 'http:' : 'https:';
+  const abs = (u) => {
+    if (!u) return u;
+    if (/^https?:/.test(u)) return u;
+    if (u.startsWith('//')) return 'https:' + u;
+    return proto + '//' + client + '/' + u.replace(/^\//, '');
+  };
+  BS.playSound = function (url, volume) {
+    if (volume) R.sounds.push({k: 'fx', t: Date.now(), url: abs(url), vol: volume});
+  };
+  const patch = (bgm) => {
+    if (!bgm || bgm.__r2m) return bgm;
+    bgm.__r2m = ++R.bgmSeq;
+    bgm.actuallyResume = function () {
+      if (this !== BS.currentBgm()) return;
+      if (this.isActuallyPlaying) return;
+      this.isActuallyPlaying = true;
+      R.sounds.push({k: 'on', t: Date.now(), id: this.__r2m, url: abs(this.url),
+                     ls: this.loopstart, le: this.loopend, rw: !!this.willRewind,
+                     vol: BS.bgmVolume});
+      this.willRewind = false;
+    };
+    bgm.actuallyPause = function () {
+      if (!this.isActuallyPlaying) return;
+      this.isActuallyPlaying = false;
+      R.sounds.push({k: 'off', t: Date.now(), id: this.__r2m});
+    };
+    bgm.updateTime = function () {};
+    return bgm;
+  };
+  const load = BS.loadBgm.bind(BS);
+  BS.loadBgm = function (...a) { return patch(load(...a)); };
+  (BS.bgm || []).forEach(patch);
+  if (mode === 'none') {
+    try { BS.setMute(true); } catch (e) { BS.muted = true; }
+  } else {
+    BS.muted = false;
+    if (!BS.effectVolume) BS.effectVolume = 50;
+    if (!BS.bgmVolume) BS.bgmVolume = 50;
+  }
+  return true;
+}"""
+
+
+def _decode_audio(data: bytes) -> "object":
+    """Any audio file -> mono float32 numpy array at SAMPLE_RATE."""
+    import numpy as np
+    creation = 0x08000000 if sys.platform == "win32" else 0
+    r = subprocess.run([ffmpeg_path(), "-v", "error", "-i", "pipe:0", "-f", "f32le", "-ac", "1",
+                        "-ar", str(SAMPLE_RATE), "pipe:1"],
+                       input=data, capture_output=True, creationflags=creation)
+    if r.returncode != 0:
+        return np.zeros(0, np.float32)
+    return np.frombuffer(r.stdout, np.float32).copy()
+
+
+def build_soundtrack(events: list, t0: float, duration: float, files: dict,
+                     mode: str, wav_path: str) -> bool:
+    """Mixes the recorded sound events into a WAV file. Returns False if silent."""
+    import wave
+    import numpy as np
+
+    n = int(round(duration * SAMPLE_RATE))
+    track = np.zeros(n, np.float32)
+    cache: dict = {}
+
+    def pcm(url):
+        if url not in cache:
+            cache[url] = _decode_audio(files[url]) if url in files else np.zeros(0, np.float32)
+        return cache[url]
+
+    def at(t_ms):  # virtual time -> sample index in the video
+        return int(round((t_ms - t0) / 1000 * SAMPLE_RATE))
+
+    def add(samples, start, gain):
+        if start < 0:
+            samples = samples[-start:]
+            start = 0
+        end = min(n, start + len(samples))
+        if end > start:
+            track[start:end] += samples[:end - start] * gain
+
+    any_sound = False
+    for e in events:
+        if e.get("k") == "fx":
+            s = pcm(e["url"])
+            if len(s):
+                add(s, at(e["t"]), e.get("vol", 50) / 100)
+                any_sound = True
+
+    if mode == "all":
+        pos: dict = {}       # bgm id -> position in the song (samples)
+        active: dict = {}    # bgm id -> on-event
+        end_t = t0 + duration * 1000
+
+        def render(on, t_end):
+            song = pcm(on["url"])
+            if not len(song):
+                return
+            ls = int(on.get("ls", 0) / 1000 * SAMPLE_RATE)
+            le = int(on.get("le", 0) / 1000 * SAMPLE_RATE)
+            loops = 0 <= ls < le <= len(song)
+            p = 0 if on["rw"] else pos.get(on["id"], 0)
+            start, stop = at(on["t"]), at(t_end)
+            length = max(0, stop - start)
+            out = np.zeros(length, np.float32)
+            i = 0
+            while i < length:
+                seg_end = le if loops else len(song)
+                if p >= seg_end:
+                    if not loops:
+                        break
+                    p = ls
+                take = min(seg_end - p, length - i)
+                out[i:i + take] = song[p:p + take]
+                i += take
+                p += take
+            pos[on["id"]] = p
+            add(out, start, on.get("vol", 50) / 100)
+
+        for e in sorted(events, key=lambda x: x["t"]):
+            if e.get("k") == "on":
+                active[e["id"]] = e
+            elif e.get("k") == "off" and e["id"] in active:
+                render(active.pop(e["id"]), e["t"])
+                any_sound = True
+        for on in active.values():
+            render(on, end_t)
+            any_sound = True
+
+    if not any_sound:
+        return False
+    # soft limiter: leave normal levels alone, round off peaks instead of clipping
+    a = np.abs(track)
+    knee = 0.8
+    over = a > knee
+    track[over] = np.sign(track[over]) * (knee + (1 - knee) * np.tanh((a[over] - knee) / (1 - knee)))
+    pcm16 = (np.clip(track, -1, 1) * 32767).astype("<i2")
+    with wave.open(wav_path, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(SAMPLE_RATE)
+        w.writeframes(pcm16.tobytes())
+    return True
+
+
 class _Encoder:
     """Feeds JPEG frames to ffmpeg from a background thread."""
 
@@ -384,6 +543,16 @@ class _Encoder:
         except Exception:
             pass
 
+    def close_quietly(self):
+        try:
+            self.q.put_nowait(None)
+        except Exception:
+            pass
+        try:
+            self.proc.wait(timeout=5)
+        except Exception:
+            pass
+
 
 # ---------------------------------------------------------------------- record
 
@@ -400,6 +569,11 @@ def record(opt: Options, progress: Progress = lambda k, p: None,
     is_file = url.startswith("file:")
     output = os.path.abspath(opt.output)
     os.makedirs(os.path.dirname(output) or ".", exist_ok=True)
+    audio_mode = opt.audio if opt.audio in AUDIO_MODES else "all"
+    video_out = output if audio_mode == "none" else output + ".video.mp4"
+    sound_events: list = []
+    sound_files: dict = {}
+    sound_t0 = 0.0
 
     encoder: Optional[_Encoder] = None
 
@@ -443,7 +617,6 @@ def record(opt: Options, progress: Progress = lambda k, p: None,
                     const b = """ + JS_BATTLE + """;
                     const fade = {hyperfast: 40, fast: 50, normal: 300, slow: 500, reallyslow: 1000};
                     const delay = {hyperfast: 1, fast: 1, normal: 1, slow: 1000, reallyslow: 3000};
-                    try { b.setMute(true); } catch (e) {}
                     b.messageShownTime = delay[speed];
                     b.messageFadeTime = fade[speed];
                     try { b.scene.updateAcceleration(); } catch (e) {}
@@ -456,6 +629,10 @@ def record(opt: Options, progress: Progress = lambda k, p: None,
                             switched: !!b.viewpointSwitched};
                 }""",
                 [opt.speed, opt.p2, is_file])
+
+            hooked = page.evaluate(SOUND_JS, audio_mode)
+            if not hooked:
+                audio_mode = "none"  # no sound system found: silent video
 
             if vertical:
                 near, far = info["p1"], info["p2"]
@@ -485,7 +662,7 @@ def record(opt: Options, progress: Progress = lambda k, p: None,
                 "-f", "image2pipe", "-framerate", str(fps), "-c:v", "mjpeg", "-i", "-",
                 "-vf", ",".join(vf + ["format=yuv420p"]),
                 "-c:v", "libx264", "-preset", "fast", "-crf", "16",
-                "-tune", "animation", "-r", str(fps), "-movflags", "+faststart", "-an", output,
+                "-tune", "animation", "-r", str(fps), "-movflags", "+faststart", "-an", video_out,
             ])
             cdp = context.new_cdp_session(page)
 
@@ -502,6 +679,7 @@ def record(opt: Options, progress: Progress = lambda k, p: None,
 
             FRAME_JS = """() => {
                 const R = window.__r2m, b = """ + JS_BATTLE + """;
+                if (R.t0 === undefined) R.t0 = Date.now();  // virtual time of frame 1
                 R.apply(Date.now());
                 const log = document.querySelector('.battle-log:not(.battle-log-inline)');
                 if (log) log.scrollTop = log.scrollHeight;  // always show the latest lines
@@ -556,9 +734,29 @@ def record(opt: Options, progress: Progress = lambda k, p: None,
                 if end_at is not None and frame >= end_at:
                     break
             progress("st_encoding", {})
+
+            if audio_mode != "none":
+                got = page.evaluate("() => ({t0: window.__r2m.t0, s: window.__r2m.sounds || []})")
+                sound_t0 = got["t0"] or 0
+                sound_events = got["s"]
+                if audio_mode == "effects":
+                    sound_events = [e for e in sound_events if e.get("k") == "fx"]
+                for u in {e["url"] for e in sound_events if e.get("url")}:
+                    try:
+                        r = context.request.get(u, timeout=30_000)
+                        if r.ok:
+                            sound_files[u] = r.body()
+                    except Exception:
+                        pass  # a missing sound is skipped, not fatal
         except BaseException:
             if encoder:
                 encoder.kill()
+                encoder.close_quietly()
+            if video_out != output:
+                try:
+                    os.remove(video_out)
+                except OSError:
+                    pass
             raise
         finally:
             try:
@@ -569,5 +767,34 @@ def record(opt: Options, progress: Progress = lambda k, p: None,
     code = encoder.close()
     if code != 0 or encoder.count == 0:
         raise RecorderError("err_ffmpeg", details=encoder.err.decode("utf-8", "replace")[-1500:])
+
+    if video_out != output:
+        wav = output + ".audio.wav"
+        progress("st_audio", {})
+        try:
+            duration = encoder.count / fps
+            has_audio = build_soundtrack(sound_events, sound_t0, duration, sound_files,
+                                         audio_mode, wav)
+            if has_audio:
+                creation = 0x08000000 if sys.platform == "win32" else 0
+                r = subprocess.run([
+                    ffmpeg_path(), "-y", "-v", "error", "-i", video_out, "-i", wav,
+                    "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy",
+                    "-c:a", "aac", "-b:a", "192k", "-ac", "2", "-movflags", "+faststart",
+                    output], capture_output=True, creationflags=creation)
+                if r.returncode != 0:
+                    raise RecorderError("err_ffmpeg",
+                                        details=r.stderr.decode("utf-8", "replace")[-1500:])
+                os.remove(video_out)
+            else:
+                os.replace(video_out, output)
+        finally:
+            for f in (wav, video_out):
+                if f != output and os.path.exists(f):
+                    try:
+                        os.remove(f)
+                    except OSError:
+                        pass
+
     progress("st_done", {"path": output})
     return output
