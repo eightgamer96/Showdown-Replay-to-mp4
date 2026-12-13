@@ -33,14 +33,22 @@ jobs:
           --collect-binaries imageio_ffmpeg
           app.py
 
+      - name: Zip .exe
+        shell: pwsh
+        run: Compress-Archive -Path dist/ShowdownReplayToMP4.exe -DestinationPath dist/ShowdownReplayToMP4.zip
+
       - uses: actions/upload-artifact@v4
         with:
           name: ShowdownReplayToMP4
-          path: dist/ShowdownReplayToMP4.exe
+          path: |
+            dist/ShowdownReplayToMP4.exe
+            dist/ShowdownReplayToMP4.zip
 
       - name: Publish release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/ShowdownReplayToMP4.exe
+          files: |
+            dist/ShowdownReplayToMP4.zip
+            dist/ShowdownReplayToMP4.exe
           generate_release_notes: true

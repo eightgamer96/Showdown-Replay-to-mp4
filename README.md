@@ -20,8 +20,9 @@ Convierte repeticiones de **Pokémon Showdown** en vídeos MP4 fluidos y de buen
 
 ## Descarga (Windows)
 
-1. Ve a [**Releases**](../../releases) y descarga `ShowdownReplayToMP4.exe`.
-2. Ábrelo. No hace falta instalar nada más.
+1. Ve a [**Releases**](../../releases/latest) y descarga **`ShowdownReplayToMP4.zip`**. También está el `.exe` suelto, pero algunos navegadores bloquean su descarga.
+2. Haz clic derecho en el zip → **Extraer todo**.
+3. Abre `ShowdownReplayToMP4.exe`. No hace falta instalar nada más. Tarda unos segundos en abrirse la primera vez.
 
 Necesitas **Microsoft Edge** (viene con Windows 10 y 11) o Google Chrome, y conexión a internet: los gráficos del combate se cargan desde Showdown.
 
@@ -81,7 +82,7 @@ Turn **Pokémon Showdown** replays into smooth, good-quality MP4 videos (up to 1
 - Optional player 2 viewpoint and battle text log.
 - Simple window, no console. Spanish or English depending on your system language.
 
-**Download:** get `ShowdownReplayToMP4.exe` from [Releases](../../releases). It needs Microsoft Edge (included with Windows 10/11) or Google Chrome, and an internet connection. The exe is not code-signed, so SmartScreen may warn you: click *More info → Run anyway*. It is built from this source by GitHub Actions.
+**Download:** get `ShowdownReplayToMP4.zip` (or the bare `.exe`) from [Releases](../../releases/latest), extract it and run the `.exe`. It needs Microsoft Edge (included with Windows 10/11) or Google Chrome, and an internet connection. The exe is not code-signed, so SmartScreen may warn you: click *More info → Run anyway*. It is built from this source by GitHub Actions.
 
 **From source:** `pip install -r requirements.txt`, then `python app.py` for the window, or `python app.py <link or file> -o battle.mp4 [--layout horizontal|vertical|both] [--speed fast] [--quality 1080p] [--fps 60] [--p2] [--log]`.
 
