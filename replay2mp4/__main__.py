@@ -1,6 +1,7 @@
 """Entry point: window by default, command line if arguments are given."""
 
 import argparse
+import os
 import sys
 
 from . import recorder
@@ -17,11 +18,19 @@ def cli(argv):
     p.add_argument("--fps", type=int, choices=[30, 60], default=30)
     p.add_argument("--p2", action="store_true", help="watch from player 2's side")
     p.add_argument("--log", action="store_true", help="include the battle text log")
+    p.add_argument("--layout", choices=recorder.LAYOUTS + ["both"], default="horizontal",
+                   help="horizontal (YouTube), vertical 9:16 (TikTok/Reels/Shorts) or both")
     a = p.parse_args(argv)
-    opt = recorder.Options(source=a.source,
-                           output=a.output or recorder.default_filename(a.source),
-                           speed=a.speed, quality=a.quality, fps=a.fps,
-                           p2=a.p2, with_log=a.log)
+    layouts = recorder.LAYOUTS if a.layout == "both" else [a.layout]
+    jobs = []
+    for lay in layouts:
+        out = a.output or recorder.default_filename(a.source, lay)
+        if a.output and len(layouts) > 1 and lay == "vertical":
+            root, ext = os.path.splitext(a.output)
+            out = root + "_vertical" + (ext or ".mp4")
+        jobs.append(recorder.Options(source=a.source, output=out, speed=a.speed,
+                                     quality=a.quality, fps=a.fps, p2=a.p2,
+                                     with_log=a.log, layout=lay))
 
     def show(key, params):
         if key == "st_recording" and params.get("turns"):
@@ -29,7 +38,8 @@ def cli(argv):
         print(t(key, **params), flush=True)
 
     try:
-        recorder.record(opt, progress=show)
+        for opt in jobs:
+            recorder.record(opt, progress=show)
     except recorder.RecorderError as ex:
         print(t(ex.key, **ex.kwargs), file=sys.stderr)
         return 1

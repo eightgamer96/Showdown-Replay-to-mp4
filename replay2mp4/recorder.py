@@ -37,10 +37,17 @@ from pathlib import Path
 from typing import Callable, Optional
 
 SPEEDS = ["hyperfast", "fast", "normal", "slow", "reallyslow"]
-QUALITIES = {"720p": 2, "1080p": 3}  # device pixel ratio for a 640x360 battle
+QUALITIES = {"720p": 720, "1080p": 1080}  # short side of the video, in pixels
+LAYOUTS = ["horizontal", "vertical"]
 
 BATTLE_W, BATTLE_H = 640, 360
 LOG_W = 300
+
+# Vertical (9:16) layout, in CSS px: 640 wide, so Showdown never shrinks the
+# battle. Header on top, battle at full width, battle log filling the rest.
+# Header + battle sit inside the area TikTok/Reels/Shorts leave uncovered.
+V_H = 1138          # 640 * 16 / 9
+V_HEADER = 210
 
 # The battle object lives in window.battle (replay website) or in
 # Replays.battle (downloaded replay files, replay-embed.js).
@@ -65,6 +72,7 @@ class Options:
     fps: int = 30
     p2: bool = False
     with_log: bool = False
+    layout: str = "horizontal"
     max_minutes: float = 40
 
 
@@ -99,13 +107,13 @@ def resolve_source(source: str, p2: bool) -> str:
     return base + ("?p2" if p2 else "")
 
 
-def default_filename(source: str) -> str:
+def default_filename(source: str, layout: str = "horizontal") -> str:
     if is_local_file(source):
         stem = Path(_clean_path(source)).stem
     else:
         stem = source.strip().rstrip("/").split("/")[-1].split("?")[0]
     stem = re.sub(r"[^A-Za-z0-9_-]", "", stem) or "replay"
-    return stem + ".mp4"
+    return stem + ("_vertical" if layout == "vertical" else "") + ".mp4"
 
 
 def ffmpeg_path() -> str:
@@ -156,6 +164,76 @@ def _open_browser(pw, viewport, scale, progress: Progress):
             except Exception:
                 pass
     raise RecorderError("err_no_browser", details="\n".join(errors))
+
+
+def geometry(layout: str, quality: str, with_log: bool):
+    """Returns (viewport css size, device scale factor, output size, log shown)."""
+    short = QUALITIES.get(quality, 1080)
+    if layout == "vertical":
+        out_w, out_h = short, round(short * 16 / 9)
+        return {"width": BATTLE_W, "height": V_H}, out_w / BATTLE_W, (out_w, out_h), True
+    css_w = BATTLE_W + (LOG_W if with_log else 0)
+    scale = short / BATTLE_H
+    return {"width": css_w, "height": BATTLE_H}, scale, (round(css_w * scale), short), with_log
+
+
+def _vertical_css() -> str:
+    top = V_HEADER
+    log_top = V_HEADER + BATTLE_H
+    return f"""
+    html, body {{ overflow: hidden !important; background: #0e1116 !important; }}
+    body > *:not(#r2m-header):not(.battle):not(.battle-log) {{ visibility: hidden !important; }}
+    .battle, .battle * {{ visibility: visible !important; }}
+    .battle {{
+        position: fixed !important; top: {top}px !important; left: 0 !important;
+        width: {BATTLE_W}px !important; height: {BATTLE_H}px !important;
+        margin: 0 !important; border: 0 !important; transform: none !important;
+        z-index: 2147483600 !important;
+    }}
+    .battle-log:not(.battle-log-inline) {{
+        visibility: visible !important;
+        position: fixed !important; top: {log_top}px !important; left: 0 !important;
+        right: auto !important; bottom: auto !important;
+        width: {BATTLE_W}px !important; height: {V_H - log_top}px !important;
+        margin: 0 !important; border: 0 !important; box-sizing: border-box !important;
+        padding: 6px 10px 120px !important; z-index: 2147483600 !important;
+        background: #eef2f5 !important; color: #000 !important;
+        font-size: 17px !important; line-height: 1.35 !important; overflow: hidden !important;
+    }}
+    .battle-log:not(.battle-log-inline) * {{ visibility: visible !important; }}
+    .battle-log .chat {{ font-size: 15px !important; }}
+    .battle-log h2 {{ font-size: 21px !important; }}
+    .battle-log-add, .battle-log-inline, #replay-undercontrols, iframe {{ display: none !important; }}
+    #r2m-header {{
+        position: fixed; top: 0; left: 0; width: {BATTLE_W}px; height: {V_HEADER}px;
+        box-sizing: border-box; padding: 78px 28px 0; z-index: 2147483601;
+        background: linear-gradient(180deg, #0e1116 0%, #161b24 100%);
+        font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif; color: #fff;
+        text-align: center; visibility: visible !important;
+    }}
+    #r2m-header * {{ visibility: visible !important; }}
+    #r2m-header .fmt {{ font-size: 17px; letter-spacing: .08em; text-transform: uppercase;
+        color: #9aa4b2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }}
+    #r2m-header .vs {{ display: flex; align-items: center; justify-content: center;
+        gap: 18px; margin-top: 12px; }}
+    #r2m-header .p {{ flex: 1 1 0; font-size: 34px; font-weight: 700; white-space: nowrap;
+        overflow: hidden; text-overflow: ellipsis; }}
+    #r2m-header .p1 {{ text-align: right; color: #7cc0ff; }}
+    #r2m-header .p2 {{ text-align: left; color: #ff8a8a; }}
+    #r2m-header .x {{ flex: none; font-size: 22px; font-weight: 800; color: #0e1116;
+        background: #f5c542; border-radius: 8px; padding: 2px 10px; }}
+    """
+
+
+HEADER_JS = """([fmt, a, b]) => {
+    let h = document.getElementById('r2m-header');
+    if (!h) { h = document.createElement('div'); h.id = 'r2m-header'; document.body.appendChild(h); }
+    h.innerHTML = '<div class="fmt"></div><div class="vs"><div class="p p1"></div>'
+        + '<div class="x">VS</div><div class="p p2"></div></div>';
+    h.querySelector('.fmt').textContent = fmt;
+    h.querySelector('.p1').textContent = a;
+    h.querySelector('.p2').textContent = b;
+}"""
 
 
 def _pin_css(with_log: bool) -> str:
@@ -315,15 +393,14 @@ def record(opt: Options, progress: Progress = lambda k, p: None,
 
     if opt.speed not in SPEEDS:
         raise ValueError("speed")
-    scale = QUALITIES.get(opt.quality, 3)
+    vertical = opt.layout == "vertical"
+    viewport, scale, (out_w, out_h), show_log = geometry(opt.layout, opt.quality, opt.with_log)
     fps = 60 if opt.fps >= 60 else 30
     url = resolve_source(opt.source, opt.p2)
     is_file = url.startswith("file:")
     output = os.path.abspath(opt.output)
     os.makedirs(os.path.dirname(output) or ".", exist_ok=True)
 
-    css_w = BATTLE_W + (LOG_W if opt.with_log else 0)
-    viewport = {"width": css_w, "height": BATTLE_H}
     encoder: Optional[_Encoder] = None
 
     with sync_playwright() as pw:
@@ -360,7 +437,7 @@ def record(opt: Options, progress: Progress = lambda k, p: None,
             except Exception:
                 raise RecorderError("err_not_loaded")
 
-            page.add_style_tag(content=_pin_css(opt.with_log))
+            page.add_style_tag(content=_vertical_css() if vertical else _pin_css(show_log))
             info = page.evaluate(
                 """([speed, p2, isFile]) => {
                     const b = """ + JS_BATTLE + """;
@@ -375,9 +452,16 @@ def record(opt: Options, progress: Progress = lambda k, p: None,
                     if (sel) sel.value = speed;
                     const q = (b.stepQueue || []);
                     const turns = q.filter(l => l.startsWith('|turn|')).length;
-                    return {p1: b.p1.name, p2: b.p2.name, turns};
+                    return {p1: b.p1.name, p2: b.p2.name, turns, tier: b.tier || '',
+                            switched: !!b.viewpointSwitched};
                 }""",
                 [opt.speed, opt.p2, is_file])
+
+            if vertical:
+                near, far = info["p1"], info["p2"]
+                if info["switched"] or (opt.p2 and not is_file):
+                    near, far = far, near
+                page.evaluate(HEADER_JS, [info["tier"], near, far])
 
             try:  # let sprites and backgrounds load
                 page.wait_for_load_state("networkidle", timeout=8_000)
@@ -388,14 +472,14 @@ def record(opt: Options, progress: Progress = lambda k, p: None,
             # Was the battle really pinned at (0,0)? If not, crop.
             box = page.locator(".battle").first.bounding_box() or {}
             crop = None
-            if abs(box.get("x", 0)) > 1 or abs(box.get("y", 0)) > 1:
+            if not vertical and (abs(box.get("x", 0)) > 1 or abs(box.get("y", 0)) > 1):
                 crop = box
 
-            out_w, out_h = css_w * scale, BATTLE_H * scale
-            vf = [f"scale={out_w}:{out_h}:flags=lanczos"]
+            vf = [f"scale={out_w}:{out_h}:flags=lanczos", "setsar=1"]
             if crop:
                 x, y = int(crop["x"] * scale), int(crop["y"] * scale)
-                vf.insert(0, f"crop={BATTLE_W * scale}:{BATTLE_H * scale}:{max(0, x)}:{max(0, y)}")
+                vf.insert(0, f"crop={round(BATTLE_W * scale)}:{round(BATTLE_H * scale)}:"
+                             f"{max(0, x)}:{max(0, y)}")
             encoder = _Encoder([
                 ffmpeg_path(), "-y", "-loglevel", "error",
                 "-f", "image2pipe", "-framerate", str(fps), "-c:v", "mjpeg", "-i", "-",
@@ -419,6 +503,8 @@ def record(opt: Options, progress: Progress = lambda k, p: None,
             FRAME_JS = """() => {
                 const R = window.__r2m, b = """ + JS_BATTLE + """;
                 R.apply(Date.now());
+                const log = document.querySelector('.battle-log:not(.battle-log-inline)');
+                if (log) log.scrollTop = log.scrollHeight;  // always show the latest lines
                 // jQuery steps animations every 13 ms; step them exactly now
                 try { if (window.jQuery && jQuery.timers.length) jQuery.fx.tick(); } catch (e) {}
                 return {loaded: R.allLoaded(), end: !!b.atQueueEnd, turn: b.turn};

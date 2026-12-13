@@ -90,6 +90,7 @@ class App:
         self.worker: threading.Thread | None = None
         self.cancel_flag = False
         self.last_output: str | None = None
+        self.part = ""
 
         root.title(t("title"))
         root.resizable(False, False)
@@ -119,6 +120,10 @@ class App:
         self.v_fps = tk.StringVar(value=str(self.cfg.get("fps", 30)))
         self.v_p2 = tk.BooleanVar(value=False)
         self.v_log = tk.BooleanVar(value=bool(self.cfg.get("with_log", False)))
+        self.layout_key = self.cfg.get("layout", "horizontal")
+        if self.layout_key not in ("horizontal", "vertical", "both"):
+            self.layout_key = "horizontal"
+        self.v_layout = tk.StringVar(value=t("layouts")[self.layout_key])
         self.v_folder = tk.StringVar(value=self.cfg.get("folder") or default_folder())
         self.v_status = tk.StringVar(value=t("ready"))
 
@@ -148,25 +153,36 @@ class App:
                                                                        padx=(8, 0))
         self.e_source.focus_set()
 
+        # format
+        ttk.Label(f, text=t("layout"), style="Field.TLabel").grid(row=4, column=0, sticky="w")
+        self.c_layout = ttk.Combobox(f, textvariable=self.v_layout, state="readonly", width=34,
+                                     values=[t("layouts")[k] for k in ("horizontal", "vertical", "both")])
+        self.c_layout.grid(row=5, column=0, sticky="w", pady=(4, 14))
+        self.c_layout.bind("<<ComboboxSelected>>", lambda _e: self._layout_changed())
+
         # options
         opts = ttk.Frame(f)
-        opts.grid(row=4, column=0, sticky="we")
+        opts.grid(row=6, column=0, sticky="we")
         speed_names = [t("speeds")[s] for s in recorder.SPEEDS]
         self._combo(opts, 0, t("speed"), self.v_speed, speed_names, 13)
         self._combo(opts, 1, t("quality"), self.v_quality, list(recorder.QUALITIES), 9)
         self._combo(opts, 2, t("fps"), self.v_fps, ["30", "60"], 6)
 
         checks = ttk.Frame(f)
-        checks.grid(row=5, column=0, sticky="w", pady=(12, 14))
+        checks.grid(row=7, column=0, sticky="w", pady=(12, 14))
         ttk.Checkbutton(checks, text=t("p2"), variable=self.v_p2).grid(row=0, column=0,
                                                                      sticky="w")
-        ttk.Checkbutton(checks, text=t("log"), variable=self.v_log).grid(row=1, column=0,
-                                                                       sticky="w", pady=(4, 0))
+        self.chk_log = ttk.Checkbutton(checks, text=t("log"), variable=self.v_log)
+        self.chk_log.grid(row=1, column=0, sticky="w", pady=(4, 0))
+        self.l_logv = ttk.Label(checks, text=t("log_vertical"), style="Muted.TLabel",
+                                foreground=self.muted)
+        self.l_logv.grid(row=2, column=0, sticky="w", padx=(28, 0))
+        self._layout_changed()
 
         # output folder
-        ttk.Label(f, text=t("folder"), style="Field.TLabel").grid(row=6, column=0, sticky="w")
+        ttk.Label(f, text=t("folder"), style="Field.TLabel").grid(row=8, column=0, sticky="w")
         fold = ttk.Frame(f)
-        fold.grid(row=7, column=0, sticky="we", pady=(4, 18))
+        fold.grid(row=9, column=0, sticky="we", pady=(4, 18))
         fold.columnconfigure(0, weight=1)
         ttk.Entry(fold, textvariable=self.v_folder, state="readonly").grid(row=0, column=0,
                                                                           sticky="we")
@@ -176,18 +192,18 @@ class App:
         # action + progress
         self.b_create = ttk.Button(f, text=t("create"), style="Accent.TButton",
                                    command=self._start_or_cancel)
-        self.b_create.grid(row=8, column=0, sticky="we", ipady=4)
+        self.b_create.grid(row=10, column=0, sticky="we", ipady=4)
 
         self.progress = ttk.Progressbar(f, mode="determinate", maximum=100)
-        self.progress.grid(row=9, column=0, sticky="we", pady=(14, 6))
-        ttk.Label(f, textvariable=self.v_status, wraplength=480).grid(row=10, column=0,
+        self.progress.grid(row=11, column=0, sticky="we", pady=(14, 6))
+        ttk.Label(f, textvariable=self.v_status, wraplength=480).grid(row=12, column=0,
                                                                       sticky="w")
         ttk.Label(f, text=t("hint_realtime"), style="Muted.TLabel", foreground=self.muted,
                   wraplength=480).grid(
-            row=11, column=0, sticky="w", pady=(2, 0))
+            row=13, column=0, sticky="w", pady=(2, 0))
 
         self.result = ttk.Frame(f)
-        self.result.grid(row=12, column=0, sticky="w", pady=(12, 0))
+        self.result.grid(row=14, column=0, sticky="w", pady=(12, 0))
         ttk.Button(self.result, text=t("open_video"),
                    command=lambda: self.last_output and open_path(self.last_output)).grid(
             row=0, column=0)
@@ -228,6 +244,19 @@ class App:
         if path:
             self.v_folder.set(path)
 
+    def _layout_changed(self):
+        names = t("layouts")
+        self.layout_key = next((k for k, v in names.items() if v == self.v_layout.get()),
+                               "horizontal")
+        if self.layout_key == "vertical":
+            self.chk_log.state(["disabled"])
+        else:
+            self.chk_log.state(["!disabled"])
+        if self.layout_key == "horizontal":
+            self.l_logv.grid_remove()
+        else:
+            self.l_logv.grid()
+
     def _speed_key(self) -> str:
         names = t("speeds")
         return next((k for k, v in names.items() if v == self.v_speed.get()), "fast")
@@ -246,30 +275,38 @@ class App:
             messagebox.showwarning(t("title"), t("err_no_source"))
             return
         folder = self.v_folder.get() or default_folder()
-        output = os.path.join(folder, recorder.default_filename(source))
-        if os.path.exists(output) and not messagebox.askyesno(
-                t("title"), t("overwrite", name=os.path.basename(output))):
-            return
-
-        opt = recorder.Options(source=source, output=output, speed=self._speed_key(),
-                               quality=self.v_quality.get(), fps=int(self.v_fps.get()),
-                               p2=self.v_p2.get(), with_log=self.v_log.get())
+        layouts = (recorder.LAYOUTS if self.layout_key == "both" else [self.layout_key])
+        jobs = []
+        for lay in layouts:
+            output = os.path.join(folder, recorder.default_filename(source, lay))
+            if os.path.exists(output) and not messagebox.askyesno(
+                    t("title"), t("overwrite", name=os.path.basename(output))):
+                return
+            jobs.append(recorder.Options(source=source, output=output, speed=self._speed_key(),
+                                         quality=self.v_quality.get(), fps=int(self.v_fps.get()),
+                                         p2=self.v_p2.get(), with_log=self.v_log.get(),
+                                         layout=lay))
+        opt = jobs[0]
         self.cfg.update(speed=opt.speed, quality=opt.quality, fps=opt.fps,
-                        with_log=opt.with_log, folder=folder)
+                        with_log=self.v_log.get(), folder=folder, layout=self.layout_key)
         save_settings(self.cfg)
 
         self.cancel_flag = False
         self._set_busy(True)
         self.progress.configure(mode="indeterminate", value=0)
         self.progress.start(12)
-        self.worker = threading.Thread(target=self._run, args=(opt,), daemon=True)
+        self.worker = threading.Thread(target=self._run, args=(jobs,), daemon=True)
         self.worker.start()
 
-    def _run(self, opt):
+    def _run(self, jobs):
+        outputs = []
+        opt = jobs[0]
         try:
-            out = recorder.record(opt, progress=self._progress_cb,
-                                  cancelled=lambda: self.cancel_flag)
-            self.root.after(0, self._done, out)
+            for i, opt in enumerate(jobs):
+                self.part = (t("st_part", i=i + 1, n=len(jobs)) if len(jobs) > 1 else "")
+                outputs.append(recorder.record(opt, progress=self._progress_cb,
+                                               cancelled=lambda: self.cancel_flag))
+            self.root.after(0, self._done, outputs)
         except recorder.RecorderError as ex:
             try:
                 os.remove(opt.output)  # remove the incomplete video
@@ -290,19 +327,20 @@ class App:
                     self.progress.stop()
                     self.progress.configure(mode="determinate")
                 self.progress.configure(value=min(100, 100 * params["turn"] / turns))
-                self.v_status.set(t("st_recording_of", **params))
+                self.v_status.set(self.part + t("st_recording_of", **params))
             else:
-                self.v_status.set(t("st_recording", **params))
+                self.v_status.set(self.part + t("st_recording", **params))
         elif key == "st_done":
             return
         else:
-            self.v_status.set(t(key, **params))
+            self.v_status.set(self.part + t(key, **params))
 
-    def _done(self, output):
+    def _done(self, outputs):
         self.progress.stop()
         self.progress.configure(mode="determinate", value=100)
-        self.last_output = output
-        self.v_status.set(t("st_done") + "\n" + output)
+        self.last_output = outputs[-1]
+        head = t("st_done") if len(outputs) == 1 else t("st_done_many", n=len(outputs))
+        self.v_status.set(head + "\n" + "\n".join(os.path.basename(o) for o in outputs))
         self._set_busy(False)
         self.result.grid()
 

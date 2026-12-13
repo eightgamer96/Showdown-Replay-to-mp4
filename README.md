@@ -1,6 +1,6 @@
 # Showdown Replay → MP4
 
-Convierte repeticiones de **Pokémon Showdown** en vídeos MP4 de buena calidad (hasta 1080p), listos para subir a YouTube, TikTok o donde quieras.
+Convierte repeticiones de **Pokémon Showdown** en vídeos MP4 fluidos y de buena calidad (hasta 1080p y 60 fps), en **horizontal para YouTube** o en **vertical para TikTok, Instagram Reels y YouTube Shorts**.
 
 *[English below](#english)*
 
@@ -9,10 +9,13 @@ Convierte repeticiones de **Pokémon Showdown** en vídeos MP4 de buena calidad 
 ## Qué hace
 
 - Acepta un **enlace de repetición** (`https://replay.pokemonshowdown.com/...`) o el **archivo `.html` descargado** con el botón *Download* de Showdown, aunque la repetición no esté publicada.
-- Graba el combate a **720p o 1080p**, a 30 o 60 fotogramas por segundo.
+- **Dos formatos**, o los dos a la vez:
+  - **Horizontal** (16:9, 1920×1080) para YouTube.
+  - **Vertical** (9:16, 1080×1920) para TikTok, Reels y Shorts: cabecera con el formato y los jugadores, el combate entero a todo el ancho (sin recortar ni estirar) y el registro del combate en letra grande debajo. La cabecera y el combate quedan fuera de las zonas que tapan los botones y textos de esas apps.
+- Calidad **720p o 1080p**, a 30 o 60 fotogramas por segundo.
 - Velocidades de Showdown: hiperrápida, rápida, normal, lenta y muy lenta.
 - Opción para verlo **desde el lado del jugador 2**.
-- Opción para añadir el **registro de texto** del combate al lado del campo.
+- Opción para añadir el **registro de texto** del combate al lado del campo (en horizontal; en vertical siempre aparece debajo).
 - Ventana sencilla, sin consola. En español o inglés según el idioma de tu sistema.
 
 ## Descarga (Windows)
@@ -27,7 +30,7 @@ Necesitas **Microsoft Edge** (viene con Windows 10 y 11) o Google Chrome, y cone
 ## Uso
 
 1. Pega el enlace de la repetición o pulsa **Archivo…** y elige el `.html` descargado. Si copias un enlace antes de abrir la app, aparece ya pegado.
-2. Elige velocidad, calidad y opciones.
+2. Elige el formato (horizontal, vertical o los dos), la velocidad, la calidad y las opciones.
 3. Pulsa **Crear vídeo**. Al terminar puedes abrir el vídeo o su carpeta.
 
 La app genera el vídeo fotograma a fotograma, así que sale fluido aunque el ordenador vaya justo. A cambio, puede tardar algo más que la propia repetición, sobre todo a 1080p y 60 fps.
@@ -44,7 +47,7 @@ Necesitas Python 3.9 o superior.
 ```bash
 pip install -r requirements.txt
 python app.py                      # ventana
-python app.py <enlace o archivo> -o combate.mp4 --speed fast --quality 1080p --fps 60 --p2 --log
+python app.py <enlace o archivo> -o combate.mp4 --layout both --speed fast --quality 1080p --fps 60 --p2 --log
 ```
 
 Si no tienes Edge ni Chrome, instala el Chromium de Playwright: `python -m playwright install chromium`.
@@ -70,16 +73,17 @@ Licencia: [MIT](LICENSE).
 
 ## English
 
-Turn **Pokémon Showdown** replays into good-quality MP4 videos (up to 1080p).
+Turn **Pokémon Showdown** replays into smooth, good-quality MP4 videos (up to 1080p 60 fps): **horizontal for YouTube** or **vertical for TikTok, Reels and Shorts**.
 
 - Works with a **replay link** or with the **downloaded `.html` file** (Showdown's *Download* button), even for replays that were never uploaded.
+- Horizontal 16:9 or vertical 9:16 (header with format and players, full-width battle with nothing cropped or stretched, large battle log below), or both at once.
 - 720p or 1080p, 30 or 60 fps, all of Showdown's playback speeds.
 - Optional player 2 viewpoint and battle text log.
 - Simple window, no console. Spanish or English depending on your system language.
 
 **Download:** get `ShowdownReplayToMP4.exe` from [Releases](../../releases). It needs Microsoft Edge (included with Windows 10/11) or Google Chrome, and an internet connection. The exe is not code-signed, so SmartScreen may warn you: click *More info → Run anyway*. It is built from this source by GitHub Actions.
 
-**From source:** `pip install -r requirements.txt`, then `python app.py` for the window, or `python app.py <link or file> -o battle.mp4 [--speed fast] [--quality 1080p] [--fps 60] [--p2] [--log]`.
+**From source:** `pip install -r requirements.txt`, then `python app.py` for the window, or `python app.py <link or file> -o battle.mp4 [--layout horizontal|vertical|both] [--speed fast] [--quality 1080p] [--fps 60] [--p2] [--log]`.
 
 **Limitations:** no audio yet. Frames are rendered one at a time (clock-stepped) so videos are perfectly smooth, which can take a bit longer than the replay itself.
 
